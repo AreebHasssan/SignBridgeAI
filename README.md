@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # ASL Sign Language Detector (Streamlit)
 
 A real-time American Sign Language (ASL) detector built with MediaPipe, OpenCV, PyTorch/ONNX, and Streamlit.
@@ -43,3 +44,6 @@ A real-time American Sign Language (ASL) detector built with MediaPipe, OpenCV, 
 ```powershell
 .\.venv\Scripts\python.exe src\backend\training.py
 ```
+=======
+# SignBridgeAI
+>>>>>>> a8461ca3795787f4df02c0d9aaf32cb5adb83384
