@@ -174,8 +174,6 @@ def init_state():
     defaults = {
         "page": "home",
         "camera_on": False,
-        "cloud_camera": False,
-        "last_cloud_photo": None,
         "typed_text": "",
         "input_version": 0,
         "uppercase": True,
@@ -192,16 +190,13 @@ def init_state():
 
 
 def start_webcam():
-    """Open the webcam (or switch to browser camera_input on Streamlit Cloud)."""
-    st.session_state.cloud_camera = False
+    """Open the webcam and MediaPipe HandLandmarker once and keep them in session_state."""
     if st.session_state.cap is None:
-        cap = cv2.VideoCapture(0, cv2.CAP_DSHOW) if os.name == "nt" else cv2.VideoCapture(0)
-        if not cap.isOpened() and os.name == "nt":
+        cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
+        if not cap.isOpened():
             cap = cv2.VideoCapture(0)
         if not cap.isOpened():
-            cap.release()
-            st.session_state.cloud_camera = True
-            st.session_state.camera_on = True
+            st.error("Could not open webcam. Please check your camera connection.")
             return
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
@@ -221,7 +216,6 @@ def start_webcam():
 def stop_webcam():
     """Release the webcam and close the MediaPipe detector cleanly."""
     st.session_state.camera_on = False
-    st.session_state.cloud_camera = False
     if st.session_state.cap is not None:
         st.session_state.cap.release()
         st.session_state.cap = None
@@ -310,50 +304,6 @@ def show_detector_page():
         letter_box = st.empty()
         if not st.session_state.camera_on:
             video_box.info("Webcam is off. Click **Start** in the middle to begin.")
-        elif st.session_state.cloud_camera:
-            photo = st.camera_input("Browser Camera (Cloud Mode)")
-            if photo is not None:
-                photo_bytes = photo.getvalue()
-                img_arr = np.frombuffer(photo_bytes, dtype=np.uint8)
-                bgr_frame = cv2.imdecode(img_arr, cv2.IMREAD_COLOR)
-                rgb_frame = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
-                h, w = rgb_frame.shape[:2]
-
-                # Run IMAGE-mode detection on browser snapshot
-                detector = vision.HandLandmarker.create_from_options(
-                    vision.HandLandmarkerOptions(
-                        base_options=python.BaseOptions(model_asset_path=HAND_MODEL_PATH),
-                        num_hands=1,
-                        min_hand_detection_confidence=0.5,
-                    )
-                )
-                result = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame))
-                detector.close()
-
-                detected = "No hand detected"
-                if result.hand_landmarks:
-                    lm = result.hand_landmarks[0]
-                    handedness = "Right"
-                    if result.handedness and result.handedness[0]:
-                        handedness = result.handedness[0][0].category_name
-                    vision.drawing_utils.draw_landmarks(
-                        rgb_frame,
-                        lm,
-                        vision.HandLandmarksConnections.HAND_CONNECTIONS,
-                        vision.drawing_styles.get_default_hand_landmarks_style(),
-                        vision.drawing_styles.get_default_hand_connections_style(),
-                    )
-                    raw_label = predict_letter(lm, sign_model, w, h, handedness)
-                    detected = raw_label.upper() if st.session_state.uppercase else raw_label.lower()
-                    if photo_bytes != st.session_state.last_cloud_photo:
-                        st.session_state.last_cloud_photo = photo_bytes
-                        st.session_state.typed_text += format_sign_text(
-                            raw_label, uppercase=st.session_state.uppercase
-                        )
-                        st.session_state.input_version += 1
-
-                video_box.image(rgb_frame, channels="RGB", use_container_width=True)
-                letter_box.caption(f"Detected Sign: **{detected}**")
 
     with mid_col:
         st.markdown("<div style='height: 120px;'></div>", unsafe_allow_html=True)
