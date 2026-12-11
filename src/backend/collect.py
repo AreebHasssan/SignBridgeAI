@@ -40,11 +40,23 @@ def create_hand_detector():
         base_options=base_options,
         running_mode=vision.RunningMode.VIDEO,
         num_hands=1,
-        min_hand_detection_confidence=0.5,
-        min_hand_presence_confidence=0.5,
-        min_tracking_confidence=0.5,
+        min_hand_detection_confidence=0.3,
+        min_hand_presence_confidence=0.3,
+        min_tracking_confidence=0.3,
     )
     return vision.HandLandmarker.create_from_options(options)
+
+
+def landmarks_to_csv_row(label, landmarks, handedness, frame_width, frame_height):
+    """Format 21 (x, y) hand landmarks into one CSV row string."""
+    aspect_ratio = frame_width / frame_height
+    coords = []
+    for point in landmarks:
+        x = (1.0 - point.x) if handedness == "Left" else point.x
+        x = (x - 0.5) * aspect_ratio + 0.5
+        coords.append(f"{x}")
+        coords.append(f"{point.y}")
+    return f"{label}," + ",".join(coords)
 
 
 def get_word_folder(letter):
@@ -72,7 +84,7 @@ def select_letter(letter):
     return letter, folder, saved_count, next_number
 
 
-def update_landmarks_zip(captured_files, zip_path=ZIP_PATH):
+def update_landmarks_zip(captured_items, zip_path=ZIP_PATH):
     """Extract landmarks from captured images and append them to hand_landmarks.csv.zip."""
     if not os.path.exists(zip_path):
         print(f"Dataset zip not found: {zip_path}")
@@ -82,40 +94,47 @@ def update_landmarks_zip(captured_files, zip_path=ZIP_PATH):
     options = vision.HandLandmarkerOptions(
         base_options=base_options,
         num_hands=1,
-        min_hand_detection_confidence=0.5,
+        min_hand_detection_confidence=0.2,
     )
     detector = vision.HandLandmarker.create_from_options(options)
 
     new_lines = []
     try:
-        for label, img_path in captured_files:
+        for item in captured_items:
+            if len(item) == 3:
+                label, img_path, live_row = item
+            else:
+                label, img_path = item
+                live_row = None
+
+            if live_row is not None:
+                new_lines.append(live_row)
+                continue
+
             image = cv2.imread(img_path)
             if image is None:
                 continue
 
             rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
             h, w = rgb.shape[:2]
-            aspect_ratio = w / h
 
-            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-            result = detector.detect(mp_image)
+            result = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
+            if not result.hand_landmarks:
+                # Retry once on a brighter image for dim lighting
+                bright_rgb = cv2.convertScaleAbs(rgb, alpha=1.6, beta=30)
+                result = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=bright_rgb))
+
             if not result.hand_landmarks:
                 print(f"No hand detected in {img_path}, skipped.")
                 continue
 
-            landmarks = result.hand_landmarks[0]
             handedness = "Right"
             if result.handedness and result.handedness[0]:
                 handedness = result.handedness[0][0].category_name
 
-            coords = []
-            for point in landmarks:
-                x = (1.0 - point.x) if handedness == "Left" else point.x
-                x = (x - 0.5) * aspect_ratio + 0.5
-                coords.append(f"{x}")
-                coords.append(f"{point.y}")
-
-            new_lines.append(f"{label}," + ",".join(coords))
+            new_lines.append(
+                landmarks_to_csv_row(label, result.hand_landmarks[0], handedness, w, h)
+            )
     finally:
         detector.close()
 
@@ -173,6 +192,7 @@ def main():
 
             # Detect hand landmarks and draw them on display_frame (keep 'frame' clean for saving)
             rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            frame_h, frame_w = rgb_frame.shape[:2]
             timestamp_ms = max(last_timestamp + 1, int(time.time() * 1000))
             last_timestamp = timestamp_ms
             mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
@@ -188,7 +208,8 @@ def main():
                         vision.drawing_styles.get_default_hand_connections_style(),
                     )
 
-            status_text = f"Folder: words/{current_letter}   |   Saved: {saved_count}"
+            hand_status = "Hand: Ready" if result.hand_landmarks else "Hand: Not detected"
+            status_text = f"Folder: words/{current_letter}  |  Saved: {saved_count}  |  {hand_status}"
 
             # Show status and instructions on screen
             cv2.putText(
@@ -270,7 +291,18 @@ def main():
                 )
                 t.start()
                 save_threads.append(t)
-                captured_files.append((current_letter, image_path))
+
+                # Save already-detected live landmarks right away if visible on screen
+                live_row = None
+                if result.hand_landmarks:
+                    handedness = "Right"
+                    if result.handedness and result.handedness[0]:
+                        handedness = result.handedness[0][0].category_name
+                    live_row = landmarks_to_csv_row(
+                        current_letter, result.hand_landmarks[0], handedness, frame_w, frame_h
+                    )
+
+                captured_files.append((current_letter, image_path, live_row))
                 saved_count += 1
                 next_number += 1
                 last_saved_time = time.time()
